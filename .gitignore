@@ -2,3 +2,4 @@
 CLAUDE.md
 CLAUDE.md.bak
 .ipynb_checkpoints
+src/__pycache__
