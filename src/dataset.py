@@ -20,24 +20,32 @@ class MIMIIDataset(Dataset):
         self,
         folder_path: str,
         split: DatasetType,
+        test_size=0.2,
+        take_first_elements=0
     ) -> None:
         super().__init__()
-        self.windows = self._load(folder_path, split)
+        self.windows = self._load(folder_path, split, test_size, take_first_elements=take_first_elements)
         pass
 
     @staticmethod
     def _load(
         folder_path: str,
         split: DatasetType,
-        seed=42,
+        test_size: float, seed=42,
         stride=512,
         window_size=1024,
         with_normalization=True,
+        take_first_elements=0
     ):
         folder: Path = Path(folder_path)
         names = [p for p in folder.iterdir() if p.is_file()]
+
+        if take_first_elements > 0:
+            names = names[:take_first_elements]
+
+        print(len(names))
         files_to_analyze, val_files = train_test_split(
-            names, test_size=0.2, random_state=seed
+            names, test_size=test_size, random_state=seed
         )
         if split == DatasetType.VAL:
             files_to_analyze = val_files
@@ -61,7 +69,9 @@ class MIMIIDataset(Dataset):
 
     def __getitem__(self, idx):
         w = self.windows[idx]
-        return Tensor(np.array(w))
+        return Tensor(np.array(w)).unsqueeze(
+            0
+        )  # [1024] → [1, 1024]  return Tensor(np.array(w))
 
 
 if __name__ == "__main__":
