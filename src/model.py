@@ -1,5 +1,36 @@
 import torch.nn as nn
 import torch
+import torchaudio
+
+
+class SpectrogramAutoencoder(nn.Module):
+    def __init__(self):
+        super().__init__()
+        input_channel = 1
+
+        self.encoder = nn.Sequential(
+            nn.Conv2d(input_channel, 4, kernel_size=(3, 3), padding=1),
+            nn.BatchNorm2d(4),
+            nn.ReLU(),
+            nn.MaxPool2d((2, 2)),
+            nn.Conv2d(4, 2, kernel_size=(3, 3), padding=1),
+            nn.BatchNorm2d(2),
+            nn.ReLU(),
+            nn.MaxPool2d((2, 2)),
+        )
+
+        self.decoder = nn.Sequential(
+            nn.ConvTranspose2d(2, 4, kernel_size=(2, 2), stride=(2, 2)),  # × 2
+            nn.BatchNorm2d(4),
+            nn.ReLU(),
+            nn.ConvTranspose2d(
+                4, input_channel, kernel_size=(2, 2), stride=(2, 2)
+            ),  # × 2
+        )
+
+    def forward(self, x):
+        z = self.encoder(x)
+        return self.decoder(z)
 
 
 class WaveformAutoencoder(nn.Module):
@@ -23,7 +54,7 @@ class WaveformAutoencoder(nn.Module):
         )
 
         self.decoder = nn.Sequential(
-            nn.Upsample(scale_factor=4),              # 32 → 256
+            nn.Upsample(scale_factor=4),  # 32 → 256
             nn.ConvTranspose1d(
                 4, 8, kernel_size=3, stride=2, padding=1, output_padding=1
             ),
@@ -44,7 +75,7 @@ class WaveformAutoencoder(nn.Module):
                 stride=2,
                 padding=1,
                 output_padding=1,
-            )
+            ),
         )
 
     def forward(self, x):
@@ -58,4 +89,4 @@ if __name__ == "__main__":
     x = torch.randn(2, 1, 1024)
     res = model.forward(x)
     print(res.shape)
-    print('success')
+    print("success")

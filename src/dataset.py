@@ -6,6 +6,9 @@ from __init__ import DATA_DIR
 from DatasetType import DatasetType
 from sklearn.model_selection import train_test_split
 import soundfile as sf
+import torchaudio
+import torch
+from typing import List
 
 """
 
@@ -18,30 +21,41 @@ Args:
 class MIMIIDataset(Dataset):
     def __init__(
         self,
-        folder_path: str,
+        folder_path: List[str],
         split: DatasetType,
         test_size=0.2,
-        take_first_elements=0
+        take_first_elements=0,
+        window_size=1024,
     ) -> None:
         super().__init__()
-        self.windows = self._load(folder_path, split, test_size, take_first_elements=take_first_elements)
+        self.windows = []
+        for path in folder_path:
+            r = self._load(path, split, test_size, window_size=window_size)
+            self.windows.extend(r)
+        if take_first_elements > 0:
+            self.windows = self.windows[:take_first_elements]
+        self.mel_transform = torchaudio.transforms.MelSpectrogram(
+            sample_rate=16000,  # MIMII Standard
+            n_mels=64,  # Psychoakustisch effizient
+            n_fft=window_size,  # ~64ms Fenster @ 16kHz; must be < window_size (1024)
+            hop_length=512,  # 50% Überlappung
+            f_min=20,  # menschliches Hörlimit unten
+            f_max=8000,  # obere Grenze für Maschinengeräusche
+        )
         pass
 
     @staticmethod
     def _load(
         folder_path: str,
         split: DatasetType,
-        test_size: float, seed=42,
+        test_size: float,
+        seed=42,
         stride=512,
         window_size=1024,
         with_normalization=True,
-        take_first_elements=0
     ):
         folder: Path = Path(folder_path)
         names = [p for p in folder.iterdir() if p.is_file()]
-
-        if take_first_elements > 0:
-            names = names[:take_first_elements]
 
         print(len(names))
         files_to_analyze, val_files = train_test_split(
@@ -49,6 +63,8 @@ class MIMIIDataset(Dataset):
         )
         if split == DatasetType.VAL:
             files_to_analyze = val_files
+        if split == DatasetType.FULL:
+            files_to_analyze = names
 
         sliding_windows = []
         for f in files_to_analyze:
@@ -69,13 +85,12 @@ class MIMIIDataset(Dataset):
 
     def __getitem__(self, idx):
         w = self.windows[idx]
-        return Tensor(np.array(w)).unsqueeze(
-            0
-        )  # [1024] → [1, 1024]  return Tensor(np.array(w))
+        res = Tensor(np.array(w))
+        return torch.log(self.mel_transform(res) + 1e-9).unsqueeze(0)
 
 
 if __name__ == "__main__":
-    dataset = MIMIIDataset(f"{str(DATA_DIR)}/fan/id_00/normal/", DatasetType.VAL)
+    dataset = MIMIIDataset([f"{str(DATA_DIR)}/fan/id_00/normal/"], DatasetType.VAL)
     print(len(dataset))
     print(dataset[0])
     print(dataset[10])

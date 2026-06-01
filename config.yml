@@ -1,0 +1,12 @@
+app:
+  name: MyApp
+  window_size: 1546
+  #window_size: 2048
+  sample_rate: 16000
+  learning_rate: 0.001
+  epochs: 1500
+  machine_type: fan
+  take_first_n_element: 10
+
+
+
