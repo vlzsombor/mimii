@@ -88,6 +88,32 @@ class MIMIIDataset(Dataset):
         res = Tensor(np.array(w))
         return torch.log(self.mel_transform(res) + 1e-9).unsqueeze(0)
 
+    
+    @staticmethod
+    def collect_files(
+        dir_paths: list[str],
+        split="all",
+        test_size=0.2,
+        seed=42
+    ) -> list[Path]:
+        all_files = []
+        for dir_path in dir_paths:
+            print("file " + dir_path)
+            files = sorted(f for f in Path(dir_path).iterdir() if f.is_file())[:100]
+            if split == "train":
+                train_files, _ = train_test_split(
+                    files, test_size=test_size, random_state=seed
+                )
+                all_files.extend(train_files)
+            elif split == "val":
+                _, val_files = train_test_split(
+                    files, test_size=test_size, random_state=seed
+                )
+                all_files.extend(val_files)
+            else:
+                all_files.extend(files)
+        return all_files
+
 
 if __name__ == "__main__":
     dataset = MIMIIDataset([f"{str(DATA_DIR)}/fan/id_00/normal/"], DatasetType.VAL)
