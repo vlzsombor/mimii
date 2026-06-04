@@ -11,6 +11,7 @@ import yaml
 import numpy as np
 from torch.utils.data import DataLoader
 from sklearn.model_selection import train_test_split
+from sklearn.metrics import roc_auc_score
 
 
 def get_loss(dataset, model, loss_fn):
@@ -63,7 +64,7 @@ def collect_files(
     all_files = []
     for dir_path in dir_paths:
         print("file " + dir_path)
-        files = sorted(f for f in Path(dir_path).iterdir() if f.is_file())  # [:100]
+        files = sorted(f for f in Path(dir_path).iterdir() if f.is_file())[:100]
         if split == "train":
             train_files, _ = train_test_split(
                 files, test_size=test_size, random_state=seed
@@ -143,3 +144,7 @@ if __name__ == "__main__":
     print(
         f"  n={len(defect_scores)}  mean={defect_scores.mean():.6f}  std={defect_scores.std():.6f}  min={defect_scores.min():.6f}  max={defect_scores.max():.6f}"
     )
+
+    labels = np.concatenate([np.zeros(len(val_scores)), np.ones(len(defect_scores))])
+    scores = np.concatenate([val_scores, defect_scores])
+    print(f"AUC-ROC: {roc_auc_score(labels, scores):.4f}")
