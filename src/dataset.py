@@ -28,6 +28,11 @@ class MIMIIDataset(Dataset):
         window_size=1024,
     ) -> None:
         super().__init__()
+        if split == DatasetType.VAL:
+            raise ValueError(
+                "Validation split is not allowed in MIMIIDataset. "
+                "Use the separate evaluation pipeline (e.g., score_files) for validation."
+            )
         self.windows = []
         for path in folder_path:
             r = self._load(path, split, test_size, window_size=window_size)
@@ -55,6 +60,11 @@ class MIMIIDataset(Dataset):
         with_normalization=True,
     ):
         folder: Path = Path(folder_path)
+        if split == DatasetType.VAL:
+            raise ValueError(
+                "Validation split is not allowed in MIMIIDataset. "
+                "Use the separate evaluation pipeline (e.g., score_files) for validation."
+            )
         names = [p for p in folder.iterdir() if p.is_file()]
 
         print(len(names))
