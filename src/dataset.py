@@ -1,17 +1,23 @@
-from torch import Tensor
-import numpy as np
-from torch.utils.data import Dataset
+import math
 from pathlib import Path
+from typing import List, Optional
+
+import soundfile as sf
+import torch
+import torchaudio
+from sklearn.model_selection import train_test_split
+from torch.utils.data import Dataset
+from torch import Tensor
 from __init__ import DATA_DIR
 from DatasetType import DatasetType
-from sklearn.model_selection import train_test_split
-import soundfile as sf
-import torchaudio
-import torch
-from typing import List
+import numpy as np
+# dataset = FileDataset(train) -> train files
+# dataset_val = FileDataset(val) -> val files
+# windows = MIMIIDataset(dataset) -> get train batches, dataset etc
+# score_files = GetScore(dataset_val)
+
 
 """
-
 Args: 
     folder_path: path to the normal files
     split: train/val
@@ -19,87 +25,137 @@ Args:
 
 
 class MIMIIDataset(Dataset):
+    def score_files(self, file_paths, model, loss_fn, window_size=1024, stride=512):
+        model.eval()
+        scores = []
+        torch.no_grad()
+        with torch.no_grad():
+            for path in file_paths:
+                data, _ = sf.read(path)
+                mono = data[:, 0]
+                window_losses = []
+                for i in range(0, len(mono) - window_size + 1, stride):
+                    w = mono[i : i + window_size]
+                    w = (w - w.mean()) / (w.std() + 1e-8)
+                    t = torch.tensor(w, dtype=torch.float32)
+                    spec = self.get_mel_log_data(
+                        t
+                    )  # torch.log(self.mel_transform(t) + 1e-9).unsqueeze(0).unsqueeze(0)
+                    r = model(spec)
+                    window_losses.append(loss_fn(r, spec).item())
+                if window_losses:
+                    scores.append(max(window_losses))
+        return np.array(scores)
+
+    @staticmethod
+    def GetFiles(folder_paths: List[str], split: DatasetType, seed=42):
+
+        names = [x for fp in folder_paths for x in Path(fp).iterdir() if x.is_file()]
+        train_files, test_files = train_test_split(
+            names,
+            test_size=0.2,
+            shuffle=True,
+            random_state=seed,
+        )
+        match split:
+            case DatasetType.FULL:
+                return names
+            case DatasetType.VAL:
+                return test_files
+            case DatasetType.TRAIN:
+                return train_files
+
     def __init__(
         self,
-        folder_path: List[str],
-        split: DatasetType,
-        test_size=0.2,
-        take_first_elements=0,
-        window_size=1024,
+        files: List[Path],
+        frames_per_window=1024,
+        hop_length=512,
+        global_mean: Optional[Tensor] = None,
+        global_std: Optional[Tensor] = None,
     ) -> None:
         super().__init__()
-        self.windows = []
-        for path in folder_path:
-            r = self._load(path, split, test_size, window_size=window_size)
-            self.windows.extend(r)
-        if take_first_elements > 0:
-            self.windows = self.windows[:take_first_elements]
+        self.files = files
+        # self.windows = self._load(files, split, test_size, window_size=window_size)
+        data, _ = sf.read(files[0])
+
+        self.frames_per_window = frames_per_window
+        hop_length = frames_per_window / 2
+        self.hop_length = int(hop_length)
+        self.windows_per_sample = (
+            math.floor((len(data) - self.frames_per_window) / self.hop_length) + 1
+        )
         self.mel_transform = torchaudio.transforms.MelSpectrogram(
             sample_rate=16000,  # MIMII Standard
             n_mels=64,  # Psychoakustisch effizient
-            n_fft=window_size,  # ~64ms Fenster @ 16kHz; must be < window_size (1024)
-            hop_length=512,  # 50% Überlappung
+            n_fft=frames_per_window,  # ~64ms Fenster @ 16kHz; must be < window_size (1024)
+            hop_length=int(hop_length),  # 50% Überlappung
             f_min=20,  # menschliches Hörlimit unten
             f_max=8000,  # obere Grenze für Maschinengeräusche
         )
+        self.length = len(files) * self.windows_per_sample
+        self.global_mean = global_mean
+        self.global_std = global_std
+        # global_mean, global_std = self.compute_log_mel_stats(
+        #     self.files[0:1000]
+        # )
+        # self.global_mean = global_mean.unsqueeze(1)
+        # self.global_std = global_std.unsqueeze(1)
         pass
 
-    @staticmethod
-    def _load(
-        folder_path: str,
-        split: DatasetType,
-        test_size: float,
-        seed=42,
-        stride=512,
-        window_size=1024,
-        with_normalization=True,
-    ):
-        folder: Path = Path(folder_path)
-        names = [p for p in folder.iterdir() if p.is_file()]
+    def compute_log_mel_stats(self, n_mels=64):
+        sum_ = torch.zeros(n_mels)
+        sum_sq = torch.zeros(n_mels)
+        count = 0
 
-        print(len(names))
-        files_to_analyze, val_files = train_test_split(
-            names, test_size=test_size, random_state=seed
-        )
-        if split == DatasetType.VAL:
-            files_to_analyze = val_files
-        if split == DatasetType.FULL:
-            files_to_analyze = names
+        for path in self.files:
+            data, _ = sf.read(path)
+            mono = torch.tensor(data[:, 0], dtype=torch.float32)
+            n_windows = (len(mono) - self.frames_per_window) // self.hop_length + 1
 
-        sliding_windows = []
-        for f in files_to_analyze:
-            data, sample_rate = sf.read(f)
-            mono = data[:, 0]
-            for i in range(0, len(mono), stride):
-                window = mono[i : i + window_size]
-                if len(window) == window_size:
-                    if with_normalization:
-                        window -= window.mean(axis=0)
-                        window /= window.std(axis=0) + 1e-8
-                    sliding_windows.append(window)
+            for w in range(int(n_windows)):
+                start = w * self.hop_length
+                window = mono[start : start + self.frames_per_window]
+                log_mel = self.get_mel_log_data(window)  # (64, T)
 
-        return sliding_windows
+                sum_ += log_mel.sum(dim=1)  # sum over time → (64,)
+                sum_sq += (log_mel**2).sum(dim=1)  # (64,)
+                count += log_mel.shape[1]  # T time frames
+
+        mean = sum_ / count
+        std = torch.sqrt(sum_sq / count - mean**2)
+        return mean, std
 
     def __len__(self):
-        return len(self.windows)
+        return self.length
 
     def __getitem__(self, idx):
-        w = self.windows[idx]
-        res = Tensor(np.array(w))
-        return torch.log(self.mel_transform(res) + 1e-9).unsqueeze(0)
+        idx = idx
+        file_idx = idx // self.windows_per_sample
+        remeaning_idx = idx - (self.windows_per_sample * file_idx)
+        frame_idx = remeaning_idx * self.hop_length
+        path = self.files[file_idx]
+        data, _ = sf.read(path)
+        mono = torch.tensor(data[:, 0], dtype=torch.float32)
+        window = mono[int(frame_idx) : int(frame_idx + self.frames_per_window)]
+        # z score todo
+        log_mel = self.get_mel_log_data(window)
+        return log_mel
 
-    
+    def get_mel_log_data(self, window):
+        log_mel = torch.log(self.mel_transform(window) + 1e-9)
+        if self.global_mean is None or self.global_std is None:
+            return log_mel
+        z_scored = (log_mel - self.global_mean) / self.global_std
+        return z_scored
+
     @staticmethod
     def collect_files(
-        dir_paths: list[str],
-        split="all",
-        test_size=0.2,
-        seed=42
+        dir_paths: list[str], split="all", test_size=0.2, seed=42
     ) -> list[Path]:
         all_files = []
         for dir_path in dir_paths:
             print("file " + dir_path)
-            files = sorted(f for f in Path(dir_path).iterdir() if f.is_file())[:100]
+            files = sorted(f for f in Path(dir_path).iterdir() if f.is_file())
             if split == "train":
                 train_files, _ = train_test_split(
                     files, test_size=test_size, random_state=seed
@@ -116,7 +172,13 @@ class MIMIIDataset(Dataset):
 
 
 if __name__ == "__main__":
-    dataset = MIMIIDataset([f"{str(DATA_DIR)}/fan/id_00/normal/"], DatasetType.VAL)
-    print(len(dataset))
-    print(dataset[0])
-    print(dataset[10])
+    files = MIMIIDataset.GetFiles(
+        [f"{str(DATA_DIR)}/fan/id_00/normal/"], DatasetType.VAL
+    )
+    dataset = MIMIIDataset(files)
+    for i in dataset:
+        pass
+
+    print("success")
+    # print(r.shape)
+    # print(r)

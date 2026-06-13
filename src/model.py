@@ -12,25 +12,26 @@ class SpectrogramAutoencoder(nn.Module):
             nn.Conv2d(input_channel, 4, kernel_size=(3, 3), padding=1),
             nn.BatchNorm2d(4),
             nn.ReLU(),
-            nn.MaxPool2d((2, 2)),
+            nn.MaxPool2d((2, 1)),  # pool only frequency, preserve time
             nn.Conv2d(4, 2, kernel_size=(3, 3), padding=1),
             nn.BatchNorm2d(2),
             nn.ReLU(),
-            nn.MaxPool2d((2, 2)),
+            nn.MaxPool2d((2, 1)),  # pool only frequency, preserve time
         )
 
         self.decoder = nn.Sequential(
-            nn.ConvTranspose2d(2, 4, kernel_size=(2, 2), stride=(2, 2)),  # × 2
+            nn.ConvTranspose2d(2, 4, kernel_size=(2, 1), stride=(2, 1)),  # upsample frequency only
             nn.BatchNorm2d(4),
             nn.ReLU(),
             nn.ConvTranspose2d(
-                4, input_channel, kernel_size=(2, 2), stride=(2, 2)
-            ),  # × 2
+                4, input_channel, kernel_size=(2, 1), stride=(2, 1)
+            ),  # upsample frequency only
         )
 
     def forward(self, x):
         z = self.encoder(x)
-        return self.decoder(z)
+        out = self.decoder(z)
+        return out
 
 
 class WaveformAutoencoder(nn.Module):

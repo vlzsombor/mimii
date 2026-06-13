@@ -1,9 +1,10 @@
+import os
 import torch
 import torch.nn as nn
 import torchaudio
 import soundfile as sf
 from pathlib import Path
-from __init__ import DATA_DIR
+from __init__ import DATA_DIR, ROOT
 from dataset import MIMIIDataset
 from DatasetType import DatasetType
 from model import SpectrogramAutoencoder
@@ -27,35 +28,6 @@ def get_loss(dataset, model, loss_fn):
         f"mean={arr.mean():.6f}  std={arr.std():.6f}  min={arr.min():.6f}  max={arr.max():.6f}"
     )
     return arr.mean()
-
-
-def score_files(file_paths, model, loss_fn, window_size=1024, stride=512):
-    mel_transform = torchaudio.transforms.MelSpectrogram(
-        sample_rate=16000,
-        n_mels=64,
-        n_fft=window_size,
-        hop_length=512,
-        f_min=20,
-        f_max=8000,
-    )
-    model.eval()
-    scores = []
-    torch.no_grad()
-    with torch.no_grad():
-        for path in file_paths:
-            data, _ = sf.read(path)
-            mono = data[:, 0]
-            window_losses = []
-            for i in range(0, len(mono) - window_size + 1, stride):
-                w = mono[i : i + window_size]
-                w = (w - w.mean()) / (w.std() + 1e-8)
-                t = torch.tensor(w, dtype=torch.float32)
-                spec = torch.log(mel_transform(t) + 1e-9).unsqueeze(0).unsqueeze(0)
-                r = model(spec)
-                window_losses.append(loss_fn(r, spec).item())
-            if window_losses:
-                scores.append(max(window_losses))
-    return np.array(scores)
 
 
 def collect_files(
@@ -92,9 +64,48 @@ def get_paths(machine_type: str, datatype: str) -> list[str]:
     return [f"{BASE}/{id_}/{datatype}" for id_ in IDS]
 
 
+def GetModel(dataset: MIMIIDataset, loss_fn, from_file: bool):
+
+    path = "checkpoints/development/spectrogram_ae.pt"
+    if from_file:
+        if not os.path.isfile(path):
+            checkpoint = torch.load(path)
+            model = SpectrogramAutoencoder()
+            model.load_state_dict(checkpoint["model_state_dict"])
+            print("Load from file")
+            return model
+
+    model = SpectrogramAutoencoder()
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+
+    loader = DataLoader(dataset, batch_size=32, shuffle=True)
+    for e in range(epochs):
+        model.train()
+        total_loss = 0
+        for i, batch in enumerate(loader, 1):
+            print(i)
+            res = model(batch)
+            l = loss_fn(res, batch)
+            optimizer.zero_grad()
+            l.backward()
+            optimizer.step()
+            total_loss += l.item()
+        torch.save(
+            {
+                "model_state_dict": model.state_dict(),
+                "optimizer_state_dict": optimizer.state_dict(),
+                "global_mean": dataset.global_mean,  # preprocessing stats
+                "global_std": dataset.global_std,
+            },
+            "checkpoints/development/spectrogram_ae.pt",
+        )
+        print(f"epoch {e + 1}/{epochs}  loss={total_loss / i:.6f}")
+    return model
+
+
 if __name__ == "__main__":
     torch.manual_seed(42)
-    with open("config.yml") as f:
+    with open(f"{ROOT}/config.yml") as f:
         cfg = yaml.safe_load(f)
 
     app_config = cfg["app"]
@@ -106,41 +117,36 @@ if __name__ == "__main__":
     normal_dirs = get_paths(app_config["machine_type"], "normal")
     abnormal_dirs = get_paths(app_config["machine_type"], "abnormal")
 
-    dataset = MIMIIDataset(
-        normal_dirs,
-        DatasetType.TRAIN,
-        take_first_elements=take_first_n_element,
-        window_size=window_size,
+    loss_fn = nn.MSELoss()
+    files = MIMIIDataset.GetFiles(
+        [f"{str(DATA_DIR)}/fan/id_00/normal/"], DatasetType.TRAIN
     )
 
-    model = SpectrogramAutoencoder()
-    loss_fn = nn.MSELoss()
-    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+    print("global mean calculation")
+    first_hundred = files[0:1]
+    global_mean, global_std = MIMIIDataset(first_hundred).compute_log_mel_stats()
 
-    loader = DataLoader(dataset, batch_size=32, shuffle=True)
-    for e in range(epochs):
-        model.train()
-        total_loss = 0
-        for i, batch in enumerate(loader, 1):
-            res = model(batch)
-            l = loss_fn(res, batch)
-            optimizer.zero_grad()
-            l.backward()
-            optimizer.step()
-            total_loss += l.item()
-        print(f"epoch {e + 1}/{epochs}  loss={total_loss / i:.6f}")
+    print(global_mean.unsqueeze(1), global_std.unsqueeze(1))
+    dataset = MIMIIDataset(
+        files,
+        global_mean=global_mean.unsqueeze(1),
+        global_std=global_std.unsqueeze(1),
+        frames_per_window=window_size,
+    )
 
+    model = GetModel(dataset, loss_fn, True)
     val_files = collect_files(normal_dirs, split="val")
     abnormal_files = collect_files(abnormal_dirs, split="all")
-
     print("validation")
-    val_scores = score_files(val_files, model, loss_fn, window_size=window_size)
+    val_scores = dataset.score_files(val_files, model, loss_fn, window_size=window_size)
     print(
         f"  n={len(val_scores)}  mean={val_scores.mean():.6f}  std={val_scores.std():.6f}  min={val_scores.min():.6f}  max={val_scores.max():.6f}"
     )
 
     print("defect")
-    defect_scores = score_files(abnormal_files, model, loss_fn, window_size=window_size)
+    defect_scores = dataset.score_files(
+        abnormal_files, model, loss_fn, window_size=window_size
+    )
     print(
         f"  n={len(defect_scores)}  mean={defect_scores.mean():.6f}  std={defect_scores.std():.6f}  min={defect_scores.min():.6f}  max={defect_scores.max():.6f}"
     )
