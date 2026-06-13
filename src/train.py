@@ -1,59 +1,144 @@
-from model import WaveformAutoencoder
-from dataset import MIMIIDataset
-from __init__ import DATA_DIR
+import os
 import torch
 import torch.nn as nn
-import numpy as np
-import matplotlib.pyplot as plt
+import torchaudio
+import soundfile as sf
+from pathlib import Path
+from __init__ import DATA_DIR, ROOT
+from dataset import MIMIIDataset
 from DatasetType import DatasetType
+from model import SpectrogramAutoencoder
+import yaml
+import numpy as np
+from torch.utils.data import DataLoader
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import roc_auc_score
 
 
-def get_loss(batch, model, loss_fn):
-    loss_fns = []
-    for b in batch:
-        b = b.unsqueeze(0)
-        r = model(b)
-        loss = loss_fn(r, b)
-        loss_fns.append(loss.item())
-    np_array = np.array(loss_fns)
-    print(f"mean={np_array.mean():.6f}  std={np_array.std():.6f}  min={np_array.min():.6f}  max={np_array.max():.6f}")
-    plt.hist(np_array, bins=30)
-    plt.xlabel("MSE")
-    plt.ylabel("count")
-    plt.title("Val MSE distribution")
-    plt.show()
-    return np_array.mean()
+def get_loss(dataset, model, loss_fn):
+    model.eval()
+    losses = []
+    with torch.no_grad():
+        for b in dataset:
+            b = b.unsqueeze(0)
+            r = model(b)
+            losses.append(loss_fn(r, b).item())
+    arr = np.array(losses)
+    print(
+        f"mean={arr.mean():.6f}  std={arr.std():.6f}  min={arr.min():.6f}  max={arr.max():.6f}"
+    )
+    return arr.mean()
+
+
+
+
+def get_paths(machine_type: str, datatype: str) -> list[str]:
+    BASE = f"{DATA_DIR}/{machine_type}"
+    match machine_type:
+        case "fan":
+            IDS = ["id_00"]
+        case "pump":
+            IDS = ("id_00", "id_01")
+        case _:
+            raise NotImplementedError(f"{machine_type} is not implemented")
+    return [f"{BASE}/{id_}/{datatype}" for id_ in IDS]
+
+
+def GetModel(loss_fn, file_path: str, files):
+    if os.path.isfile(file_path):
+        checkpoint = torch.load(file_path)
+        model = SpectrogramAutoencoder()
+        model.load_state_dict(checkpoint["model_state_dict"])
+        print("Load from file")
+
+        global_mean = checkpoint["global_mean"]
+        global_std = checkpoint["global_std"]
+        dataset = MIMIIDataset(
+            files,
+            global_mean=global_mean,
+            global_std=global_std,
+            frames_per_window=window_size,
+        )
+
+        return model, dataset
+
+    first_hundred = files[0:100]
+    global_mean, global_std = MIMIIDataset(first_hundred).compute_log_mel_stats()
+
+    print("global mean calculation")
+    print(global_mean.unsqueeze(1), global_std.unsqueeze(1))
+    dataset = MIMIIDataset(
+        files,
+        global_mean=global_mean.unsqueeze(1),
+        global_std=global_std.unsqueeze(1),
+        frames_per_window=window_size,
+    )
+    model = SpectrogramAutoencoder()
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+
+    loader = DataLoader(dataset, batch_size=512, shuffle=True)
+    for e in range(epochs):
+        model.train()
+        total_loss = 0
+        for i, batch in enumerate(loader, 1):
+            res = model(batch)
+            l = loss_fn(res, batch)
+            optimizer.zero_grad()
+            l.backward()
+            optimizer.step()
+            total_loss += l.item()
+        if e % 10 == 0 or e == epochs-1:
+            torch.save(
+                {
+                    "model_state_dict": model.state_dict(),
+                    "optimizer_state_dict": optimizer.state_dict(),
+                    "global_mean": dataset.global_mean,  # preprocessing stats
+                    "global_std": dataset.global_std,
+                },
+                f"checkpoints/development/spectrogram_ae_{e}.pt",
+            )
+        print(f"epoch {e + 1}/{epochs}  loss={total_loss / i:.6f}")
+    return model, dataset
 
 
 if __name__ == "__main__":
-    lr = 0.001
-    dataset = MIMIIDataset(
-        f"{str(DATA_DIR)}/fan/id_00/normal/", DatasetType.TRAIN, take_first_elements=50
-    )
-    dataset_val = MIMIIDataset(
-        f"{str(DATA_DIR)}/fan/id_00/normal/", DatasetType.VAL, take_first_elements=50
-    )
-    model = WaveformAutoencoder()
     torch.manual_seed(42)
+    with open(f"{ROOT}/config.yml") as f:
+        cfg = yaml.safe_load(f)
+
+    app_config = cfg["app"]
+    window_size = app_config["window_size"]
+    lr = app_config["learning_rate"]
+    epochs = app_config["epochs"]
+    take_first_n_element = app_config["take_first_n_element"]
+
+    normal_dirs = get_paths(app_config["machine_type"], "normal")
+    abnormal_dirs = get_paths(app_config["machine_type"], "abnormal")
+
     loss_fn = nn.MSELoss()
+    files = MIMIIDataset.GetFiles(
+        [f"{str(DATA_DIR)}/fan/id_00/normal/"],
+        DatasetType.TRAIN,
+        take_first_n_element=app_config["take_first_n_element"]
+    )
 
-    epochs = 3
-    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
-    r = get_loss(dataset, model, loss_fn)
-    print(f"loss item: {r}")
-    for e in range(epochs):
-        total_loss = 0
-        i = 0
-        for batch in dataset:
-            batch = batch.unsqueeze(0)
-            r = model(batch)
-            loss = loss_fn(r, batch)
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-            total_loss += loss.item()
-            i += 1
-        print(total_loss / i)
+    model, dataset = GetModel(loss_fn, app_config["model_path"], files)
+    val_files = MIMIIDataset.GetFiles(normal_dirs, DatasetType.VAL)
+    abnormal_files = MIMIIDataset.GetFiles(abnormal_dirs, DatasetType.FULL)
+    print("validation")
+    val_scores = dataset.score_files(val_files, model, loss_fn, window_size=window_size)
+    print(
+        f"  n={len(val_scores)}  mean={val_scores.mean():.6f}  std={val_scores.std():.6f}  min={val_scores.min():.6f}  max={val_scores.max():.6f}"
+    )
 
-    r = get_loss(dataset_val, model, loss_fn)
-    print(f"validation loss item: {r}")
+    print("defect")
+    defect_scores = dataset.score_files(
+        abnormal_files, model, loss_fn, window_size=window_size
+    )
+    print(
+        f"  n={len(defect_scores)}  mean={defect_scores.mean():.6f}  std={defect_scores.std():.6f}  min={defect_scores.min():.6f}  max={defect_scores.max():.6f}"
+    )
+
+    labels = np.concatenate([np.zeros(len(val_scores)), np.ones(len(defect_scores))])
+    scores = np.concatenate([val_scores, defect_scores])
+    print(f"AUC-ROC: {roc_auc_score(labels, scores):.4f}")

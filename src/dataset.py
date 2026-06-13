@@ -1,7 +1,7 @@
 import math
 from pathlib import Path
 from typing import List, Optional
-
+import librosa.display
 import soundfile as sf
 import torch
 import torchaudio
@@ -11,6 +11,7 @@ from torch import Tensor
 from __init__ import DATA_DIR
 from DatasetType import DatasetType
 import numpy as np
+import matplotlib.pyplot as plt
 # dataset = FileDataset(train) -> train files
 # dataset_val = FileDataset(val) -> val files
 # windows = MIMIIDataset(dataset) -> get train batches, dataset etc
@@ -38,7 +39,7 @@ class MIMIIDataset(Dataset):
                     0, len(mono) - self.frames_per_window + 1, self.hop_length
                 ):
                     w = mono[i : i + self.frames_per_window]
-                    #w = (w - w.mean()) / (w.std() + 1e-8)
+                    # w = (w - w.mean()) / (w.std() + 1e-8)
                     t = torch.tensor(w, dtype=torch.float32)
                     spec = (
                         self.get_mel_log_data(t).unsqueeze(0).unsqueeze(0)
@@ -50,11 +51,19 @@ class MIMIIDataset(Dataset):
         return np.array(scores)
 
     @staticmethod
-    def GetFiles(folder_paths: List[str], split: DatasetType, seed=42):
+    def GetFiles(
+        folder_paths: List[str],
+        split: DatasetType,
+        seed=42,
+        take_first_n_element: int = -1,
+    ):
 
-        names = [x for fp in folder_paths for x in Path(fp).iterdir() if x.is_file()][
-            0:10
-        ]
+        print(take_first_n_element)
+        names = [x for fp in folder_paths for x in Path(fp).iterdir() if x.is_file()]
+
+        if take_first_n_element > 0:
+            names = names[0:take_first_n_element]
+
         train_files, test_files = train_test_split(
             names,
             test_size=0.2,
@@ -89,12 +98,12 @@ class MIMIIDataset(Dataset):
             math.floor((len(data) - self.frames_per_window) / self.hop_length) + 1
         )
         self.mel_transform = torchaudio.transforms.MelSpectrogram(
-            sample_rate=16000,  # MIMII Standard
-            n_mels=64,  # Psychoakustisch effizient
-            n_fft=frames_per_window,  # ~64ms Fenster @ 16kHz; must be < window_size (1024)
-            hop_length=int(hop_length),  # 50% Überlappung
-            f_min=20,  # menschliches Hörlimit unten
-            f_max=8000,  # obere Grenze für Maschinengeräusche
+            sample_rate=16000,
+            n_mels=64,
+            n_fft=512,
+            hop_length=int(512) // 2,
+            f_min=20,
+            f_max=8000,
         )
         self.length = len(files) * self.windows_per_sample
         self.global_mean = global_mean

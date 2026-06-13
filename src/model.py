@@ -9,22 +9,22 @@ class SpectrogramAutoencoder(nn.Module):
         input_channel = 1
 
         self.encoder = nn.Sequential(
-            nn.Conv2d(input_channel, 4, kernel_size=(3, 3), padding=1),
-            nn.BatchNorm2d(4),
+            nn.Conv2d(input_channel, 8, kernel_size=(3, 3), padding=1),
+            nn.BatchNorm2d(8),
             nn.ReLU(),
             nn.MaxPool2d((2, 1)),  # pool only frequency, preserve time
-            nn.Conv2d(4, 2, kernel_size=(3, 3), padding=1),
-            nn.BatchNorm2d(2),
+            nn.Conv2d(8, 4, kernel_size=(3, 3), padding=1),
+            nn.BatchNorm2d(4),
             nn.ReLU(),
             nn.MaxPool2d((2, 1)),  # pool only frequency, preserve time
         )
 
         self.decoder = nn.Sequential(
-            nn.ConvTranspose2d(2, 4, kernel_size=(2, 1), stride=(2, 1)),  # upsample frequency only
-            nn.BatchNorm2d(4),
+            nn.ConvTranspose2d(4, 8, kernel_size=(2, 1), stride=(2, 1)),  # upsample frequency only
+            nn.BatchNorm2d(8),
             nn.ReLU(),
             nn.ConvTranspose2d(
-                4, input_channel, kernel_size=(2, 1), stride=(2, 1)
+                8, input_channel, kernel_size=(2, 1), stride=(2, 1)
             ),  # upsample frequency only
         )
 
