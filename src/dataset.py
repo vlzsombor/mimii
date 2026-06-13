@@ -34,12 +34,14 @@ class MIMIIDataset(Dataset):
                 data, _ = sf.read(path)
                 mono = data[:, 0]
                 window_losses = []
-                for i in range(0, len(mono) - window_size + 1, stride):
-                    w = mono[i : i + window_size]
-                    w = (w - w.mean()) / (w.std() + 1e-8)
+                for i in range(
+                    0, len(mono) - self.frames_per_window + 1, self.hop_length
+                ):
+                    w = mono[i : i + self.frames_per_window]
+                    #w = (w - w.mean()) / (w.std() + 1e-8)
                     t = torch.tensor(w, dtype=torch.float32)
-                    spec = self.get_mel_log_data(
-                        t
+                    spec = (
+                        self.get_mel_log_data(t).unsqueeze(0).unsqueeze(0)
                     )  # torch.log(self.mel_transform(t) + 1e-9).unsqueeze(0).unsqueeze(0)
                     r = model(spec)
                     window_losses.append(loss_fn(r, spec).item())
@@ -50,7 +52,9 @@ class MIMIIDataset(Dataset):
     @staticmethod
     def GetFiles(folder_paths: List[str], split: DatasetType, seed=42):
 
-        names = [x for fp in folder_paths for x in Path(fp).iterdir() if x.is_file()]
+        names = [x for fp in folder_paths for x in Path(fp).iterdir() if x.is_file()][
+            0:10
+        ]
         train_files, test_files = train_test_split(
             names,
             test_size=0.2,
@@ -139,7 +143,7 @@ class MIMIIDataset(Dataset):
         window = mono[int(frame_idx) : int(frame_idx + self.frames_per_window)]
         # z score todo
         log_mel = self.get_mel_log_data(window)
-        return log_mel
+        return log_mel.unsqueeze(0)
 
     def get_mel_log_data(self, window):
         log_mel = torch.log(self.mel_transform(window) + 1e-9)
@@ -150,8 +154,9 @@ class MIMIIDataset(Dataset):
 
     @staticmethod
     def collect_files(
-        dir_paths: list[str], split="all", test_size=0.2, seed=42
+        dir_paths: list[str], split: DatasetType, test_size=0.2, seed=42
     ) -> list[Path]:
+        return MIMIIDataset.GetFiles(dir_paths, split, seed)
         all_files = []
         for dir_path in dir_paths:
             print("file " + dir_path)

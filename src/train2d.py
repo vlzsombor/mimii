@@ -30,26 +30,6 @@ def get_loss(dataset, model, loss_fn):
     return arr.mean()
 
 
-def collect_files(
-    dir_paths: list[str], split="all", test_size=0.2, seed=42
-) -> list[Path]:
-    all_files = []
-    for dir_path in dir_paths:
-        print("file " + dir_path)
-        files = sorted(f for f in Path(dir_path).iterdir() if f.is_file())[:100]
-        if split == "train":
-            train_files, _ = train_test_split(
-                files, test_size=test_size, random_state=seed
-            )
-            all_files.extend(train_files)
-        elif split == "val":
-            _, val_files = train_test_split(
-                files, test_size=test_size, random_state=seed
-            )
-            all_files.extend(val_files)
-        else:
-            all_files.extend(files)
-    return all_files
 
 
 def get_paths(machine_type: str, datatype: str) -> list[str]:
@@ -64,26 +44,45 @@ def get_paths(machine_type: str, datatype: str) -> list[str]:
     return [f"{BASE}/{id_}/{datatype}" for id_ in IDS]
 
 
-def GetModel(dataset: MIMIIDataset, loss_fn, from_file: bool):
-
-    path = "checkpoints/development/spectrogram_ae.pt"
+def GetModel(loss_fn, from_file: bool, files):
+    path =  f"{ROOT}/checkpoints/development/spectrogram_ae.pt"
     if from_file:
-        if not os.path.isfile(path):
+        if os.path.isfile(path):
             checkpoint = torch.load(path)
             model = SpectrogramAutoencoder()
             model.load_state_dict(checkpoint["model_state_dict"])
             print("Load from file")
-            return model
 
+            global_mean = checkpoint["global_mean"]
+            global_std = checkpoint["global_std"]
+            dataset = MIMIIDataset(
+                files,
+                global_mean=global_mean,
+                global_std=global_std,
+                frames_per_window=window_size,
+            )
+
+            return model, dataset
+
+    first_hundred = files[0:50]
+    global_mean, global_std = MIMIIDataset(first_hundred).compute_log_mel_stats()
+
+    print("global mean calculation")
+    print(global_mean.unsqueeze(1), global_std.unsqueeze(1))
+    dataset = MIMIIDataset(
+        files,
+        global_mean=global_mean.unsqueeze(1),
+        global_std=global_std.unsqueeze(1),
+        frames_per_window=window_size,
+    )
     model = SpectrogramAutoencoder()
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
 
-    loader = DataLoader(dataset, batch_size=32, shuffle=True)
+    loader = DataLoader(dataset, batch_size=512, shuffle=True)
     for e in range(epochs):
         model.train()
         total_loss = 0
         for i, batch in enumerate(loader, 1):
-            print(i)
             res = model(batch)
             l = loss_fn(res, batch)
             optimizer.zero_grad()
@@ -100,7 +99,7 @@ def GetModel(dataset: MIMIIDataset, loss_fn, from_file: bool):
             "checkpoints/development/spectrogram_ae.pt",
         )
         print(f"epoch {e + 1}/{epochs}  loss={total_loss / i:.6f}")
-    return model
+    return model, dataset
 
 
 if __name__ == "__main__":
@@ -122,21 +121,10 @@ if __name__ == "__main__":
         [f"{str(DATA_DIR)}/fan/id_00/normal/"], DatasetType.TRAIN
     )
 
-    print("global mean calculation")
-    first_hundred = files[0:1]
-    global_mean, global_std = MIMIIDataset(first_hundred).compute_log_mel_stats()
 
-    print(global_mean.unsqueeze(1), global_std.unsqueeze(1))
-    dataset = MIMIIDataset(
-        files,
-        global_mean=global_mean.unsqueeze(1),
-        global_std=global_std.unsqueeze(1),
-        frames_per_window=window_size,
-    )
-
-    model = GetModel(dataset, loss_fn, True)
-    val_files = collect_files(normal_dirs, split="val")
-    abnormal_files = collect_files(abnormal_dirs, split="all")
+    model, dataset = GetModel(loss_fn, True, files)
+    val_files = MIMIIDataset.collect_files(normal_dirs, DatasetType.VAL)
+    abnormal_files = MIMIIDataset.collect_files(abnormal_dirs, DatasetType.FULL)
     print("validation")
     val_scores = dataset.score_files(val_files, model, loss_fn, window_size=window_size)
     print(
