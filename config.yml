@@ -7,8 +7,8 @@ app:
   epochs: 50
   machine_type: fan
   take_first_n_element: -1
-  train: False
-  model_path: "checkpoints/development/spectrogram_ae_49.pt"
+  train: false
+  model_path: "checkpoints/backup/spectrogram_ae_20.pt"
 
 
 

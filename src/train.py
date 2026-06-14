@@ -91,7 +91,7 @@ def Train(model, dataset):
             l.backward()
             optimizer.step()
             total_loss += l.item()
-        if e % 1 == 0 or e == (epochs - 1):
+        if e % 10 == 0 or e == (epochs - 1):
             torch.save(
                 {
                     "model_state_dict": model.state_dict(),
@@ -120,7 +120,8 @@ if __name__ == "__main__":
 
     loss_fn = nn.MSELoss()
     files, files_val = MIMIIDataset.GetFiles(
-        [f"{str(DATA_DIR)}/fan/id_00/normal/"],
+        normal_dirs,
+        # [f"{str(DATA_DIR)}/fan/id_01/normal/"],
         DatasetType.TRAIN,
         take_first_n_element=app_config["take_first_n_element"],
     )
@@ -145,17 +146,13 @@ if __name__ == "__main__":
         frames_per_window=window_size,
     )
     print("validation")
-    val_scores = dataset.score_files(
-        dataset_val, model, loss_fn, window_size=window_size
-    )
+    val_scores = dataset.score_files2(dataset_val, model, loss_fn)
     print(
         f"  n={len(val_scores)}  mean={val_scores.mean():.6f}  std={val_scores.std():.6f}  min={val_scores.min():.6f}  max={val_scores.max():.6f}"
     )
 
     print("defect")
-    defect_scores = dataset.score_files(
-        dataset_ab, model, loss_fn, window_size=window_size
-    )
+    defect_scores = dataset.score_files2(dataset_ab, model, loss_fn)
     print(
         f"  n={len(defect_scores)}  mean={defect_scores.mean():.6f}  std={defect_scores.std():.6f}  min={defect_scores.min():.6f}  max={defect_scores.max():.6f}"
     )

@@ -36,8 +36,36 @@ class MIMIIDataset(Dataset):
             loader = DataLoader(dataset, batch_size=1, shuffle=True)
             for path in loader:
                 r = model(path)
-                window_losses.append(loss_fn(r, path).item())
+                # window_losses.append(loss_fn(r, path).item())
+                error_map = (r - path) ** 2              # per-pixel squared error: (1, 64, 313)
+                score = torch.quantile(error_map.flatten(), 0.95).item()   # 95th percentile
+                window_losses.append(score)
         return np.array(window_losses)
+
+    def score_files2(
+        self, file_dataset, model, loss_fn, window_samples=32767, hop_samples=1024
+    ):
+        return self.score_files(file_dataset, model, loss_fn)
+        model.eval()
+        scores = []
+        with torch.no_grad():
+            for path in file_dataset.files:
+                data, _ = sf.read(str(path))
+                audio = data[:, 0] if data.ndim == 2 else data
+                audio = torch.tensor(audio, dtype=torch.float32)
+
+                window_losses = []
+                for start in range(0, len(audio) - window_samples + 1, hop_samples):
+                    window = audio[start : start + window_samples]
+                    # mel shape: (64, T) → (1, 1, 64, T) for Conv2d
+                    mel = self.get_mel_log_data(window).unsqueeze(0).unsqueeze(0)
+                    recon = model(mel)
+                    loss = loss_fn(recon, mel).item()
+                    window_losses.append(loss)
+
+                # max-per-window → file score
+                scores.append(max(window_losses) if window_losses else 0.0)
+        return np.array(scores)
 
     @staticmethod
     def GetFiles(
