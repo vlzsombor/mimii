@@ -9,23 +9,45 @@ class SpectrogramAutoencoder(nn.Module):
         input_channel = 1
 
         self.encoder = nn.Sequential(
-            nn.Conv2d(input_channel, 8, kernel_size=(3, 3), padding=1),
+            nn.Conv2d(input_channel, 16, kernel_size=3, padding=1, stride=2),
+            nn.BatchNorm2d(16),
+            nn.ReLU(),
+            nn.Conv2d(16, 32, kernel_size=3, padding=1, stride=2),
+            nn.BatchNorm2d(32),
+            nn.ReLU(),
+            nn.Conv2d(32, 64, kernel_size=3, padding=1, stride=2),
+            nn.BatchNorm2d(64),
+            nn.ReLU(),
+            nn.Conv2d(64, 8, kernel_size=3, padding=1, stride=2),
             nn.BatchNorm2d(8),
             nn.ReLU(),
-            nn.MaxPool2d((2, 1)),  # pool only frequency, preserve time
-            nn.Conv2d(8, 4, kernel_size=(3, 3), padding=1),
-            nn.BatchNorm2d(4),
-            nn.ReLU(),
-            nn.MaxPool2d((2, 1)),  # pool only frequency, preserve time
+            # nn.Conv2d(64, 8, kernel_size=3, padding=1, stride=2),
+            # nn.BatchNorm2d(8),
+            # nn.ReLU(),
+            # nn.ReLU(),
+            # nn.MaxPool2d((2, 2)),  # pool only frequency, preserve time
         )
 
         self.decoder = nn.Sequential(
-            nn.ConvTranspose2d(4, 8, kernel_size=(2, 1), stride=(2, 1)),  # upsample frequency only
-            nn.BatchNorm2d(8),
+            # nn.ConvTranspose2d(8, 64, kernel_size=3, padding=1, stride=2, output_padding=1),
+            # nn.BatchNorm2d(64),
+            # nn.ReLU(),
+            nn.ConvTranspose2d(
+                8, 64, kernel_size=3, padding=1, stride=2, output_padding=1
+            ),
+            nn.BatchNorm2d(64),
             nn.ReLU(),
             nn.ConvTranspose2d(
-                8, input_channel, kernel_size=(2, 1), stride=(2, 1)
-            ),  # upsample frequency only
+                64, 32, kernel_size=3, padding=1, stride=2, output_padding=1
+            ),
+            nn.BatchNorm2d(32),
+            nn.ReLU(),
+            nn.ConvTranspose2d(
+                32, 16, kernel_size=3, padding=1, stride=2, output_padding=1
+            ),
+            nn.ConvTranspose2d(
+                16, input_channel, kernel_size=3, padding=1, stride=2, output_padding=1
+            ),
         )
 
     def forward(self, x):
@@ -88,6 +110,9 @@ if __name__ == "__main__":
     model = WaveformAutoencoder()
     torch.manual_seed(42)
     x = torch.randn(2, 1, 1024)
+    print("x shape")
+    print(x.shape)
     res = model.forward(x)
+    print("res shape")
     print(res.shape)
     print("success")

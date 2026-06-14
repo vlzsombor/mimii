@@ -1,6 +1,7 @@
 import os
 import torch
 import torch.nn as nn
+from torch.utils import data
 import torchaudio
 import soundfile as sf
 from pathlib import Path
@@ -30,8 +31,6 @@ def get_loss(dataset, model, loss_fn):
     return arr.mean()
 
 
-
-
 def get_paths(machine_type: str, datatype: str) -> list[str]:
     BASE = f"{DATA_DIR}/{machine_type}"
     match machine_type:
@@ -48,6 +47,7 @@ def GetModel(loss_fn, file_path: str, files):
     if os.path.isfile(file_path):
         checkpoint = torch.load(file_path)
         model = SpectrogramAutoencoder()
+
         model.load_state_dict(checkpoint["model_state_dict"])
         print("Load from file")
 
@@ -59,14 +59,13 @@ def GetModel(loss_fn, file_path: str, files):
             global_std=global_std,
             frames_per_window=window_size,
         )
-
         return model, dataset
 
-    first_hundred = files[0:100]
+    first_hundred = files[0:10]
     global_mean, global_std = MIMIIDataset(first_hundred).compute_log_mel_stats()
 
     print("global mean calculation")
-    print(global_mean.unsqueeze(1), global_std.unsqueeze(1))
+    # print(global_mean.unsqueeze(1), global_std.unsqueeze(1))
     dataset = MIMIIDataset(
         files,
         global_mean=global_mean.unsqueeze(1),
@@ -74,9 +73,14 @@ def GetModel(loss_fn, file_path: str, files):
         frames_per_window=window_size,
     )
     model = SpectrogramAutoencoder()
+
+    return model, dataset
+
+
+def Train(model, dataset):
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
 
-    loader = DataLoader(dataset, batch_size=512, shuffle=True)
+    loader = DataLoader(dataset, batch_size=1, shuffle=True)
     for e in range(epochs):
         model.train()
         total_loss = 0
@@ -87,7 +91,7 @@ def GetModel(loss_fn, file_path: str, files):
             l.backward()
             optimizer.step()
             total_loss += l.item()
-        if e % 10 == 0 or e == epochs-1:
+        if e % 1 == 0 or e == (epochs - 1):
             torch.save(
                 {
                     "model_state_dict": model.state_dict(),
@@ -98,7 +102,6 @@ def GetModel(loss_fn, file_path: str, files):
                 f"checkpoints/development/spectrogram_ae_{e}.pt",
             )
         print(f"epoch {e + 1}/{epochs}  loss={total_loss / i:.6f}")
-    return model, dataset
 
 
 if __name__ == "__main__":
@@ -116,24 +119,42 @@ if __name__ == "__main__":
     abnormal_dirs = get_paths(app_config["machine_type"], "abnormal")
 
     loss_fn = nn.MSELoss()
-    files = MIMIIDataset.GetFiles(
+    files, files_val = MIMIIDataset.GetFiles(
         [f"{str(DATA_DIR)}/fan/id_00/normal/"],
         DatasetType.TRAIN,
-        take_first_n_element=app_config["take_first_n_element"]
+        take_first_n_element=app_config["take_first_n_element"],
+    )
+    model, dataset = GetModel(loss_fn, app_config["model_path"], files)
+
+    if app_config["train"]:
+        Train(model, dataset)
+
+    dataset_val = MIMIIDataset(
+        files_val,
+        global_mean=dataset.global_mean,
+        global_std=dataset.global_std,
+        frames_per_window=window_size,
     )
 
-    model, dataset = GetModel(loss_fn, app_config["model_path"], files)
-    val_files = MIMIIDataset.GetFiles(normal_dirs, DatasetType.VAL)
-    abnormal_files = MIMIIDataset.GetFiles(abnormal_dirs, DatasetType.FULL)
+    abnormal_files, _ = MIMIIDataset.GetFiles(abnormal_dirs, DatasetType.FULL)
+
+    dataset_ab = MIMIIDataset(
+        abnormal_files,
+        global_mean=dataset.global_mean,
+        global_std=dataset.global_std,
+        frames_per_window=window_size,
+    )
     print("validation")
-    val_scores = dataset.score_files(val_files, model, loss_fn, window_size=window_size)
+    val_scores = dataset.score_files(
+        dataset_val, model, loss_fn, window_size=window_size
+    )
     print(
         f"  n={len(val_scores)}  mean={val_scores.mean():.6f}  std={val_scores.std():.6f}  min={val_scores.min():.6f}  max={val_scores.max():.6f}"
     )
 
     print("defect")
     defect_scores = dataset.score_files(
-        abnormal_files, model, loss_fn, window_size=window_size
+        dataset_ab, model, loss_fn, window_size=window_size
     )
     print(
         f"  n={len(defect_scores)}  mean={defect_scores.mean():.6f}  std={defect_scores.std():.6f}  min={defect_scores.min():.6f}  max={defect_scores.max():.6f}"
