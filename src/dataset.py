@@ -36,10 +36,10 @@ class MIMIIDataset(Dataset):
             loader = DataLoader(dataset, batch_size=1, shuffle=True)
             for path in loader:
                 r = model(path)
-                # window_losses.append(loss_fn(r, path).item())
-                error_map = (r - path) ** 2              # per-pixel squared error: (1, 64, 313)
-                score = torch.quantile(error_map.flatten(), 0.95).item()   # 95th percentile
-                window_losses.append(score)
+                window_losses.append(loss_fn(r, path).item())
+                # error_map = (r - path) ** 2              # per-pixel squared error: (1, 64, 313)
+                # score = torch.quantile(error_map.flatten(), 0.95).item()   # 95th percentile
+                # window_losses.append(score)
         return np.array(window_losses)
 
     def score_files2(
@@ -159,12 +159,13 @@ class MIMIIDataset(Dataset):
         path = self.files[idx]
         data, _ = sf.read(path)
         mono = torch.tensor(data[:, 0], dtype=torch.float32)
-        log_mel = self.get_mel_log_data(mono)
-
+        wav = mono / (mono.pow(2).mean().sqrt() + 1e-8)
+        log_mel = self.get_mel_log_data(wav)
         number_of_samples = log_mel.shape[1]
         cut_index = number_of_samples - (number_of_samples % 16)
 
         raw = log_mel[:, :cut_index]
+        # raw = (raw - raw.mean()) / (raw.std() + 1e-8)
         return raw.unsqueeze(0)
 
         # file_idx = idx // self.windows_per_sample
