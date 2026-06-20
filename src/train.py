@@ -1,4 +1,6 @@
+import librosa.display
 import os
+from rms_gate_model import RMSGate, TwoStepModel
 import torch
 import torch.nn as nn
 from torch.utils import data
@@ -14,6 +16,7 @@ import numpy as np
 from torch.utils.data import DataLoader
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import roc_auc_score
+import matplotlib.pyplot as plt
 
 
 def get_loss(dataset, model, loss_fn):
@@ -35,12 +38,49 @@ def get_paths(machine_type: str, datatype: str) -> list[str]:
     BASE = f"{DATA_DIR}/{machine_type}"
     match machine_type:
         case "fan":
-            IDS = ["id_04"]
+            IDS = ["id_00"]
         case "pump":
             IDS = ["id_00"]
         case _:
             raise NotImplementedError(f"{machine_type} is not implemented")
     return [f"{BASE}/{id_}/{datatype}" for id_ in IDS]
+
+
+# def plot_mel_from_raw(window, sample_rate=16000, n_mels=64, hop_length=512):
+#     mel_spec_db = librosa.power_to_db(
+#         window.detach().numpy(), ref=np.max
+#     )  # dB conversion done ONCE
+#     plt.figure(figsize=(12, 5))
+#     plt.colorbar(label="dB")
+#     plt.title("Mel Spectrogram (dB)")
+#     plt.tight_layout()
+#     plt.show()
+
+
+def plot_error_map(original, model):
+    """original shape: (1, 64, T)"""
+    model.eval()
+    with torch.no_grad():
+        recon = model(original.unsqueeze(0))  # add batch dim if needed
+        error = ((recon - original.unsqueeze(0)) ** 2).squeeze().detach().numpy()
+
+    plt.figure(figsize=(12, 5))
+    plt.imshow(error, aspect="auto", origin="lower", cmap="hot")
+    plt.colorbar(label="Squared Error")
+    plt.title("Reconstruction Error Map")
+    plt.show()
+    return error
+
+
+def plot(spec):
+    spec = spec.squeeze(0).squeeze(0).detach().numpy()  # Shape: [64, 304]
+    plt.figure(figsize=(12, 5))
+    plt.imshow(spec, aspect="auto", origin="lower", cmap="viridis")
+    plt.colorbar(label="Magnitude")
+    plt.xlabel("Time Frames")
+    plt.ylabel("Frequency Bins")
+    plt.title("Spectrogram")
+    plt.show()
 
 
 def get_model(loss_fn, file_path: str, files):
@@ -84,6 +124,7 @@ def Train(model, dataset, files_val, abnormal_dirs):
     for e in range(epochs):
         model.train()
         total_loss = 0
+
         for i, batch in enumerate(loader, 1):
             res = model(batch)
             l = loss_fn(res, batch)
@@ -102,11 +143,18 @@ def Train(model, dataset, files_val, abnormal_dirs):
                 f"checkpoints/development/spectrogram_ae_{e}.pt",
             )
             test_result(files_val, abnormal_dirs, model, loss_fn)
-
         print(f"epoch {e + 1}/{epochs}  loss={total_loss / i:.6f}")
 
+    losses = []
+    for i, batch in enumerate(loader, 1):
+        res = model(batch)
+        l = loss_fn(res, batch)
+        losses.append(l.detach())
+    arr = np.array(losses)
+    return (arr.mean(), arr.std())
 
-def test_result(files_val, abnormal_dirs, model, loss_fn):
+
+def test_result(files_val, abnormal_dirs, model, loss_fn, normal_mean: float, normal_std: float):
     dataset_val = MIMIIDataset(
         files_val,
         global_mean=dataset.global_mean,
@@ -122,6 +170,10 @@ def test_result(files_val, abnormal_dirs, model, loss_fn):
         global_std=dataset.global_std,
         frames_per_window=window_size,
     )
+    # plot_error_map(dataset_val[0], model)
+    # plot_error_map(dataset_ab[0], model)
+
+    # plot()
     print("validation")
     val_scores = dataset.score_files2(dataset_val, model, loss_fn)
     print(
@@ -138,8 +190,17 @@ def test_result(files_val, abnormal_dirs, model, loss_fn):
     scores = np.concatenate([val_scores, defect_scores])
     print(f"AUC-ROC: {roc_auc_score(labels, scores):.4f}")
 
+    threshold = normal_mean + normal_std * 2
+    val_scores = np.where(val_scores < threshold, 1, 0)
+    defect_scores = np.where(defect_scores < threshold, 1, 0)
+    scores = np.concatenate([val_scores, defect_scores])
+    accuracy = (scores == labels) / len(scores)
+    print(accuracy)
+
+
 def rms(wav: np.ndarray) -> float:
-    return float(np.sqrt(np.mean(wav ** 2)))
+    return float(np.sqrt(np.mean(wav**2)))
+
 
 if __name__ == "__main__":
     torch.manual_seed(42)
@@ -163,7 +224,6 @@ if __name__ == "__main__":
         take_first_n_element=app_config["take_first_n_element"],
     )
 
-
     abnormal_files, _ = MIMIIDataset.GetFiles(abnormal_dirs, DatasetType.FULL)
     normal_rms_values = []
     for file in files:
@@ -172,18 +232,24 @@ if __name__ == "__main__":
     abnormal_rms_values = []
 
     arr = np.array(normal_rms_values)
-    print(f"normal: mean_rms={arr.mean():.4f}  std={arr.std():.4f}  min={arr.min():.4f}  max={arr.max():.4f}")
+    print(
+        f"normal: mean_rms={arr.mean():.4f}  std={arr.std():.4f}  min={arr.min():.4f}  max={arr.max():.4f}"
+    )
     for file in abnormal_files:
         data, _ = sf.read(str(file))
         abnormal_rms_values.append(rms(data))
     arr = np.array(abnormal_rms_values)
-    print(f"abnormal: mean_rms={arr.mean():.4f}  std={arr.std():.4f}  min={arr.min():.4f}  max={arr.max():.4f}")
-    
-
+    print(
+        f"abnormal: mean_rms={arr.mean():.4f}  std={arr.std():.4f}  min={arr.min():.4f}  max={arr.max():.4f}"
+    )
 
     model, dataset = get_model(loss_fn, app_config["model_path"], files)
-
+    rms_gate = RMSGate(dataset)
+    mean, std = 0, 0
     if app_config["train"]:
-        Train(model, dataset, files_val, abnormal_dirs)
+        mean, std = Train(model, dataset, files_val, abnormal_dirs)
+        print(mean, std)
 
-    test_result(files_val, abnormal_dirs, model, loss_fn)
+    two_step = TwoStepModel(rms_gate, model, mean, std)
+    test_result(files_val, abnormal_dirs, model, loss_fn, 0.36357427, 0.031895824
+)

@@ -4,11 +4,10 @@ app:
   #window_size: 2048
   sample_rate: 16000
   learning_rate: 0.001
-  epochs: 50
-  machine_type: pump
+  epochs: 10
+  machine_type: fan
   take_first_n_element: -1
-  train: true
-  model_path: "" #checkpoints/development/spectrogram_ae_10.pt" #checkpoints/backup/spectrogram_ae_20.pt"
-
+  train: false
+  model_path: "checkpoints/backup/spectrogram_ae_24"
 
 

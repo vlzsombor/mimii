@@ -213,11 +213,12 @@ if __name__ == "__main__":
     )
     dataset = MIMIIDataset(files)
     first = dataset[0]
+    print(first.shape)
     # dataset.plot_spectrogram(first)
     first_unsqueez = first.unsqueeze(0)
 
-    print(first_unsqueez.shape)
+    # print(first_unsqueez.shape)
     model = SpectrogramAutoencoder()
     res = model(first_unsqueez)
-    print(res.shape)
+    # print(res.shape)
     print("success")
