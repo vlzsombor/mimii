@@ -7,3 +7,4 @@ CLAUDE.md
 src/visualize.py
 plots
 CLAUDE.md.bak
+wandb

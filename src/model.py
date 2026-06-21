@@ -10,6 +10,7 @@ class SpectrogramAutoencoder(nn.Module):
     def __init__(self, loss_fn, normal_dateset: MIMIIDataset):
         super().__init__()
         input_channel = 1
+        self.multiply = 1
         self.normal_dataset = normal_dateset
         self.loss_fn = loss_fn
         self.normal_mean: Optional[float] = None
@@ -68,7 +69,7 @@ class SpectrogramAutoencoder(nn.Module):
             # rms = self.get_rms(x)
             # if rms > self.top_rms.real:
             #     return False
-            multiply = 1
+            multiply = self.multiply
             threshold = (self.normal_std * multiply) + self.normal_mean
             v = self(x)
             l = self.loss_fn(v, x)
