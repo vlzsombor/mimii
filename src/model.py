@@ -14,6 +14,7 @@ class SpectrogramAutoencoder(nn.Module):
         self.loss_fn = loss_fn
         self.normal_mean: Optional[float] = None
         self.normal_std: Optional[float] = None
+        self.top_rms: Optional[float] = None
         self.encoder = nn.Sequential(
             nn.Conv2d(input_channel, 16, kernel_size=3, padding=1, stride=2),
             nn.BatchNorm2d(16),
@@ -54,28 +55,49 @@ class SpectrogramAutoencoder(nn.Module):
         out = self.decoder(z)
         return out
 
+    @staticmethod
+    def get_rms(input):
+        return float(np.sqrt(np.mean(input.detach().numpy() ** 2)))
+
+    @torch.inference_mode()
     def predict(self, x):
-        if self.normal_std is None and self.normal_mean is None:
+        self.eval()
+        if self.normal_std is None or self.normal_mean is None or self.top_rms is None:
             self.get_threshold()
         if self.normal_std is not None and self.normal_mean is not None:
-            threshold = (self.normal_std * 2) + self.normal_mean
+            # rms = self.get_rms(x)
+            # if rms > self.top_rms.real:
+            #     return False
+            multiply = 1
+            threshold = (self.normal_std * multiply) + self.normal_mean
             v = self(x)
             l = self.loss_fn(v, x)
             r = l < threshold
-            return r
+            # if not r:
+            #     print(f"{threshold} : {l}")
+            self.train(True)
+            return (r, l)
         raise Exception("threshold calculation error")
 
+    @torch.inference_mode()
     def get_threshold(self):
+        self.eval()
         losses = []
-        for batch in self.normal_dataset.get_loader():
+        rmss = []
+        for batch in self.normal_dataset:
+            batch = batch.unsqueeze(0)
             res = self(batch)
             l = self.loss_fn(res, batch)
             losses.append(l.detach())
+            rmss.append(self.get_rms(batch))
         arr = np.array(losses)
         mean = arr.mean()
         std = arr.std()
+
+        self.top_rms = np.percentile(rmss, 100)
         self.normal_mean = mean
         self.normal_std = std
+        self.train(True)
         return (mean + std * 2, mean, std)
 
 

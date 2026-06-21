@@ -1,3 +1,4 @@
+from sklearn.metrics import roc_auc_score
 import os
 from torch.utils.data import DataLoader
 from __init__ import DATA_DIR, ROOT
@@ -16,7 +17,7 @@ def get_paths(machine_type: str, datatype: str) -> list[str]:
     IDS = []
     match machine_type:
         case "fan":
-            IDS = ["id_00"]
+            IDS = ["id_02"]
         case "pump":
             IDS = ["id_00"]
     return [f"{BASE}/{id_}/{datatype}" for id_ in IDS]
@@ -32,7 +33,7 @@ def get_files(dirs, split, take_first_n_element=-1, seed=42):
             return names, names
         case _:
             return train_test_split(
-                names, test_size=0.2, shuffle=False, random_state=seed
+                names, test_size=0.5, shuffle=False, random_state=seed
             )
 
 
@@ -45,10 +46,7 @@ def get_model(path: str, normal_dataset):
     return model
 
 
-
-
-
-def Train(model, dataset, epochs):
+def train(model, dataset, epochs, dataset_val, dataset_ab):
     optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
     loader = dataset.get_loader()
     for e in range(epochs):
@@ -64,24 +62,47 @@ def Train(model, dataset, epochs):
             total_loss += l.item()
         if e % 10 == 0:
             print(f"epoch {e + 1}/{epochs} loss={total_loss / i:.6f}")
-            threshold(model, dataset)
+            # threshold !!!
             torch.save(
                 {"model_state_dict": model.state_dict()},
                 f"checkpoints/model_{e}.pt",
             )
-    threshold(model, dataset)
+            model.normal_mean = None
+            test(model, dataset_val, dataset_ab)
 
 
 def test(model, val_dataset, ab_dataset):
-    values = []
-    for e in val_dataset.get_loader():
-        values.append(bool(model.predict(e)))
+    values_val = []
+    scores_val = []
+    for e in val_dataset:
+        e = e.unsqueeze(0)
+        value, score = model.predict(e)
+        values_val.append(value)
+        scores_val.append(score.detach())
 
-    for e in ab_dataset.get_loader():
-        values.append(not bool(model.predict(e)))
+    res_val = sum(1 for x in values_val if x)
+    print(f"res_val: {res_val / len(values_val)}")
 
-    res = sum(1 for x in values if x) / len(values)
-    print(res)
+    values_ab = []
+    scores_ab = []
+    for e in ab_dataset:
+        e = e.unsqueeze(0)
+        value, score = model.predict(e)
+        values_ab.append(not bool(value))
+        scores_ab.append(score.detach())
+
+    res_ab = sum(1 for x in values_ab if x)
+    print(f"res_ab: {res_ab / len(values_ab)}")
+    print(f"res all {(res_val + res_ab) / (len(values_ab) + len(values_val))}")
+    aa = (res_val / len(values_val) + res_ab / len(values_ab)) / 2
+    print(f"res all/2 {aa}")
+
+    labels = np.concatenate([np.zeros(len(scores_val)), np.ones(len(scores_ab))])
+    scores = np.concatenate([scores_val, scores_ab])
+    auc = roc_auc_score(labels, scores)
+    print(f"auc {auc}")
+    print(f"len val:{len(values_val)} len ab:{len(values_ab)}")
+    print("############################")
 
 
 if __name__ == "__main__":
@@ -93,15 +114,17 @@ if __name__ == "__main__":
     normal_dirs = get_paths(app_config["machine_type"], "normal")
     abnormal_dirs = get_paths(app_config["machine_type"], "abnormal")
 
-    train, val = get_files(
+    train_files, val = get_files(
         normal_dirs, "", take_first_n_element=app_config["take_first_n_element"]
     )
     _, abnormal = get_files(
         abnormal_dirs, "FULL", take_first_n_element=app_config["take_first_n_element"]
     )
-    dataset = MIMIIDataset(train)
+    dataset = MIMIIDataset(train_files)
     model = get_model(app_config["model_path"], dataset)
 
+    dataset_val = MIMIIDataset(val)
+    dataset_ab = MIMIIDataset(abnormal)
     if app_config["train"]:
-        Train(model, dataset, app_config["epochs"])
-    test(model, MIMIIDataset(val), MIMIIDataset(abnormal))
+        train(model, dataset, app_config["epochs"], dataset_val, dataset_ab)
+    test(model, dataset_val, dataset_ab)

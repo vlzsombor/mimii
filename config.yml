@@ -8,6 +8,6 @@ app:
   machine_type: fan
   take_first_n_element: -1
   train: false
-  model_path: "checkpoints/model_990.pt"
+  model_path: "checkpoints/model_50.pt" #checkpoints/backup/auc_91.pt"
 
 

@@ -38,4 +38,4 @@ class MIMIIDataset(Dataset):
         return log_mel
 
     def get_loader(self):
-        return DataLoader(self, batch_size=1, shuffle=False)
+        return DataLoader(self, batch_size=32, shuffle=False)
