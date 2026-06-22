@@ -70,10 +70,9 @@ class SpectrogramAutoencoder(nn.Module):
             # if rms > self.top_rms.real:
             #     return False
             multiply = self.multiply
-            threshold = (self.normal_std * multiply) + self.normal_mean
             v = self(x)
             l = self.loss_fn(v, x)
-            r = l < threshold
+            r = l < self.threshold
             # if not r:
             #     print(f"{threshold} : {l}")
             self.train(True)
@@ -94,10 +93,11 @@ class SpectrogramAutoencoder(nn.Module):
         arr = np.array(losses)
         mean = arr.mean()
         std = arr.std()
-
+        threshold = np.percentile(losses, 90)
         self.top_rms = np.percentile(rmss, 100)
         self.normal_mean = mean
         self.normal_std = std
+        self.threshold = threshold  # (self.normal_std * multiply) + self.normal_mean
         self.train(True)
         return (mean + std * 2, mean, std)
 

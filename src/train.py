@@ -72,10 +72,10 @@ def train(model, dataset, epochs, dataset_val, dataset_ab):
             # test(model, dataset_val, dataset_ab)
 
 
-def test(model, val_dataset, ab_dataset, wandb_config):
+def test(model, val_dataset, ab_dataset, multiply):
     values_val = []
     scores_val = []
-    model.multiply = wandb_config.x
+    model.multiply = multiply
     for e in val_dataset:
         e = e.unsqueeze(0)
         value, score = model.predict(e)
@@ -108,40 +108,46 @@ def test(model, val_dataset, ab_dataset, wandb_config):
     return aa
 
 
-def main():
+def main(multiply):
     torch.manual_seed(42)
     with open(f"{ROOT}/config.yml") as f:
         cfg = yaml.safe_load(f)
+    app_config = cfg["app"]
+    normal_dirs = get_paths(app_config["machine_type"], "normal")
+    abnormal_dirs = get_paths(app_config["machine_type"], "abnormal")
 
-    with wandb.init(project="mimii-autoencoder") as run:
-        app_config = cfg["app"]
-        normal_dirs = get_paths(app_config["machine_type"], "normal")
-        abnormal_dirs = get_paths(app_config["machine_type"], "abnormal")
+    train_files, val = get_files(
+        normal_dirs, "", take_first_n_element=app_config["take_first_n_element"]
+    )
+    _, abnormal = get_files(
+        abnormal_dirs,
+        "FULL",
+        take_first_n_element=app_config["take_first_n_element"],
+    )
+    dataset = MIMIIDataset(train_files)
+    model = get_model(app_config["model_path"], dataset)
 
-        train_files, val = get_files(
-            normal_dirs, "", take_first_n_element=app_config["take_first_n_element"]
-        )
-        _, abnormal = get_files(
-            abnormal_dirs,
-            "FULL",
-            take_first_n_element=app_config["take_first_n_element"],
-        )
-        dataset = MIMIIDataset(train_files)
-        model = get_model(app_config["model_path"], dataset)
-
-        dataset_val = MIMIIDataset(val)
-        dataset_ab = MIMIIDataset(abnormal)
-        if app_config["train"]:
-            train(model, dataset, app_config["epochs"], dataset_val, dataset_ab)
-        accuracy = test(model, dataset_val, dataset_ab, run.config)
-        wandb.log({"score": accuracy})
+    dataset_val = MIMIIDataset(val)
+    dataset_ab = MIMIIDataset(abnormal)
+    if app_config["train"]:
+        train(model, dataset, app_config["epochs"], dataset_val, dataset_ab)
+    return test(model, dataset_val, dataset_ab, multiply)
 
 
-sweep_configuration = {
-    "method": "bayes",
-    "metric": {"goal": "maximize", "name": "score"},
-    "parameters": {"x": {"max": 5.0, "min": 0.5}},
-}
+if __name__ == "__main__":
+    main(1.25)
 
-sweep_id = wandb.sweep(sweep=sweep_configuration, project="mimii-autoencoder")
-wandb.agent(sweep_id, function=main, count=10)
+# def wandb_fun():
+#     with wandb.init(project="mimii-autoencoder") as run:
+#         accuracy = main(run.config.x)
+#         wandb.log({"score": accuracy})
+
+
+# sweep_configuration = {
+#     "method": "bayes",
+#     "metric": {"goal": "maximize", "name": "score"},
+#     "parameters": {"x": {"max": 5.0, "min": 0.5}},
+# }
+#
+# sweep_id = wandb.sweep(sweep=sweep_configuration, project="mimii-autoencoder")
+# wandb.agent(sweep_id, function=wandb_fun, count=10)
