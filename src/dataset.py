@@ -17,7 +17,7 @@ class MIMIIDataset(Dataset):
     def __getitem__(self, idx):
         path = self.files[idx]
         data, _ = sf.read(path)
-        return self.data_transoform.transofrm(data)
+        return self.data_transoform.transforms(data)
 
     def get_loader(self):
         return DataLoader(self, batch_size=32, shuffle=False)
@@ -39,7 +39,8 @@ class DataTransform:
         log_mel = torch.log(self.mel_transform(window) + 1e-9)
         return log_mel
 
-    def transofrm(self, data):
+
+    def transforms(self, data):
         mono = torch.tensor(data[:, 0], dtype=torch.float32)
         wav = mono / (mono.pow(2).mean().sqrt() + 1e-8)
         log_mel = self.get_mel_log_data(wav)

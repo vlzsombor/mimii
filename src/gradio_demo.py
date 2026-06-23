@@ -1,29 +1,34 @@
 import numpy as np
 import gradio as gr
 import torch
-import onnx
-import onnxruntime as ort
-from dataset import DataTransform
+from onnx_model_load import OnnxModel
+
+onnx_model = OnnxModel("threshold_0.2365_0.008493_fan_normal_id_02.onnx")
 
 
-ort_sess = ort.InferenceSession("image_classifier_model.onnx")
-data_transform = DataTransform()
-
-
-def predict(value: str | tuple[int, np.ndarray] | None):
+def predict(value: str | tuple[int, np.ndarray] | None, sensitivity):
     # process value from the Audio component
     if value is None or isinstance(value, str):
         return "prediction"
-    sample_rate, value2 = value
-    t = torch.from_numpy(value2)
-    input = data_transform.transofrm(t).unsqueeze(0).detach().numpy()
-    input_name = ort_sess.get_inputs()[0].name
-    output_name = ort_sess.get_outputs()[0].name
-    ort_outputs = ort_sess.run([output_name], {input_name: input})
-    loss = np.mean((input - ort_outputs) ** 2)  # MSE
-    print(loss)
-    return "prediction"
+    _, value_data = value
+    t = torch.from_numpy(value_data)
+    res = onnx_model.get_loss(t)
+    print(sensitivity)
+
+    threshold = 0.2365 + sensitivity * 0.008493
+    return f"Normal data: {res < (threshold)}"
 
 
-interface = gr.Interface(predict, gr.Audio(), gr.Textbox())
+interface = gr.Interface(
+    predict,
+    [
+        gr.Audio(),
+        gr.Slider(label="sensitivity", value=1.25, minimum=0.0, maximum=5),
+    ],
+    gr.Textbox(),
+    examples=[
+        ["beispiel1.wav"],
+        ["beispiel2.wav"],
+    ],
+)
 interface.launch()

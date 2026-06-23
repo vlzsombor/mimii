@@ -7,12 +7,12 @@ from dataset import MIMIIDataset
 
 
 class SpectrogramAutoencoder(nn.Module):
-    def __init__(self, loss_fn, normal_dateset: MIMIIDataset):
+    def __init__(self, normal_dateset: MIMIIDataset):
         super().__init__()
         input_channel = 1
         self.multiply = 1
         self.normal_dataset = normal_dateset
-        self.loss_fn = loss_fn
+        self.loss_fn = nn.MSELoss()
         self.normal_mean: Optional[float] = None
         self.normal_std: Optional[float] = None
         self.top_rms: Optional[float] = None
@@ -61,7 +61,7 @@ class SpectrogramAutoencoder(nn.Module):
         return float(np.sqrt(np.mean(input.detach().numpy() ** 2)))
 
     @torch.inference_mode()
-    def predict(self, x, sensitivity = 1.):
+    def predict(self, x, sensitivity=1.0):
         self.eval()
         if self.normal_std is None or self.normal_mean is None or self.top_rms is None:
             self.get_threshold()
@@ -98,7 +98,8 @@ class SpectrogramAutoencoder(nn.Module):
         self.normal_std = std
         self.threshold = threshold  # (self.normal_std * multiply) + self.normal_mean
         self.train(True)
-        return (mean + std * 2, mean, std)
+        print("threshold: " + str(threshold))
+        return (mean, std)
 
 
 # if __name__ == "__main__":

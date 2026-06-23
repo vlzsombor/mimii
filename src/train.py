@@ -13,14 +13,17 @@ from dataset import MIMIIDataset
 import wandb
 
 
-def get_paths(machine_type: str, datatype: str) -> list[str]:
-    BASE = f"{DATA_DIR}/{machine_type}"
-    IDS = []
+def get_ids(machine_type):
     match machine_type:
         case "fan":
-            IDS = ["id_02"]
+            return ["id_02"]
         case "pump":
-            IDS = ["id_00"]
+            return ["id_00"]
+
+
+def get_paths(machine_type: str, datatype: str) -> list[str]:
+    BASE = f"{DATA_DIR}/{machine_type}"
+    IDS = get_ids(machine_type)
     return [f"{BASE}/{id_}/{datatype}" for id_ in IDS]
 
 
@@ -100,11 +103,11 @@ def test(model, val_dataset, ab_dataset, multiply):
     return aa
 
 
-def onnx_export(model):
+def onnx_export(model, name):
 
     example_inputs = (torch.randn(1, 1, 64, 304),)
     onnx_program = torch.onnx.export(model, example_inputs, dynamo=True)
-    onnx_program.save("image_classifier_model.onnx")
+    onnx_program.save(f"{name}.onnx")
 
 
 def get_normal():
@@ -124,7 +127,7 @@ def get_config():
 
 def get_model(path: str):
     normal_dataset = get_normal()
-    model = SpectrogramAutoencoder(nn.MSELoss(), normal_dataset)
+    model = SpectrogramAutoencoder(normal_dataset)
     if os.path.isfile(path):
         checkpoint = torch.load(path)
         model.load_state_dict(checkpoint["model_state_dict"])
@@ -150,7 +153,14 @@ def main(multiply):
     model = get_model(app_config["model_path"])
 
     if app_config["onnx_export"]:
-        onnx_export(model)
+        print("!!!!!")
+        mean, std = model.get_threshold()
+
+        normal_dirs = get_paths(app_config["machine_type"], "normal")
+        onnx_export(
+            model,
+            f"threshold_{mean:.4f}_{std:.6f}_{app_config['machine_type']}_{'normal'}_{get_ids(app_config['machine_type'])[0]}",
+        )
     dataset_val = MIMIIDataset(val)
     dataset_ab = MIMIIDataset(abnormal)
     if app_config["train"]:
