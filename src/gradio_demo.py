@@ -5,6 +5,8 @@ from onnx_model_load import OnnxModel
 
 onnx_model = OnnxModel("threshold_0.2365_0.008493_fan_normal_id_02.onnx")
 
+path = "data/fan/id_02/gradio_files/"
+
 
 def predict(value: str | tuple[int, np.ndarray] | None, sensitivity):
     # process value from the Audio component
@@ -16,19 +18,22 @@ def predict(value: str | tuple[int, np.ndarray] | None, sensitivity):
     print(sensitivity)
 
     threshold = 0.2365 + sensitivity * 0.008493
-    return f"Normal data: {res < (threshold)}"
+    return f"Normal data: {res < (threshold)} loss: {res}"
 
 
-interface = gr.Interface(
-    predict,
-    [
-        gr.Audio(),
-        gr.Slider(label="sensitivity", value=1.25, minimum=0.0, maximum=5),
-    ],
-    gr.Textbox(),
-    examples=[
-        ["beispiel1.wav"],
-        ["beispiel2.wav"],
-    ],
-)
-interface.launch()
+with gr.Blocks() as demo:
+    audio = gr.Audio()
+    slider = gr.Slider(label="sensitivity", value=1, minimum=0.0, maximum=5.0)
+    out = gr.Textbox()
+
+    gr.Markdown("### Normale")
+    gr.Examples(examples=[f"{path}normal/00000000.wav"], inputs=audio)
+
+    gr.Markdown("### Abnormale")
+
+    gr.Examples(examples=[f"{path}abnormal/00000000.wav"], inputs=audio)
+
+    btn = gr.Button("Auswerten")
+    btn.click(predict, [audio, slider], out)
+
+demo.launch()
