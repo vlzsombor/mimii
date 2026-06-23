@@ -61,7 +61,7 @@ class SpectrogramAutoencoder(nn.Module):
         return float(np.sqrt(np.mean(input.detach().numpy() ** 2)))
 
     @torch.inference_mode()
-    def predict(self, x):
+    def predict(self, x, sensitivity = 1.):
         self.eval()
         if self.normal_std is None or self.normal_mean is None or self.top_rms is None:
             self.get_threshold()
@@ -69,10 +69,9 @@ class SpectrogramAutoencoder(nn.Module):
             # rms = self.get_rms(x)
             # if rms > self.top_rms.real:
             #     return False
-            multiply = self.multiply
             v = self(x)
             l = self.loss_fn(v, x)
-            r = l < self.threshold
+            r = l < (self.threshold * sensitivity)
             # if not r:
             #     print(f"{threshold} : {l}")
             self.train(True)

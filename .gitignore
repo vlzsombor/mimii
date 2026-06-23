@@ -8,3 +8,4 @@ src/visualize.py
 plots
 CLAUDE.md.bak
 wandb
+.gradio

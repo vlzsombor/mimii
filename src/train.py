@@ -38,15 +38,6 @@ def get_files(dirs, split, take_first_n_element=-1, seed=42):
             )
 
 
-def get_model(path: str, normal_dataset):
-    model = SpectrogramAutoencoder(nn.MSELoss(), normal_dataset)
-    if os.path.isfile(path):
-        checkpoint = torch.load(path)
-        model.load_state_dict(checkpoint["model_state_dict"])
-
-    return model
-
-
 def train(model, dataset, epochs, dataset_val, dataset_ab):
     optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
     loader = dataset.get_loader()
@@ -76,9 +67,10 @@ def test(model, val_dataset, ab_dataset, multiply):
     values_val = []
     scores_val = []
     model.multiply = multiply
+    sensitivity = 1
     for e in val_dataset:
         e = e.unsqueeze(0)
-        value, score = model.predict(e)
+        value, score = model.predict(e, sensitivity)
         values_val.append(value)
         scores_val.append(score.detach())
 
@@ -89,7 +81,7 @@ def test(model, val_dataset, ab_dataset, multiply):
     scores_ab = []
     for e in ab_dataset:
         e = e.unsqueeze(0)
-        value, score = model.predict(e)
+        value, score = model.predict(e, sensitivity)
         values_ab.append(not bool(value))
         scores_ab.append(score.detach())
 
@@ -108,11 +100,41 @@ def test(model, val_dataset, ab_dataset, multiply):
     return aa
 
 
-def main(multiply):
-    torch.manual_seed(42)
+def onnx_export(model):
+
+    example_inputs = (torch.randn(1, 1, 64, 304),)
+    onnx_program = torch.onnx.export(model, example_inputs, dynamo=True)
+    onnx_program.save("image_classifier_model.onnx")
+
+
+def get_normal():
+    app_config = get_config()
+    normal_dirs = get_paths(app_config["machine_type"], "normal")
+    train_files, val = get_files(
+        normal_dirs, "", take_first_n_element=app_config["take_first_n_element"]
+    )
+    return MIMIIDataset(train_files)
+
+
+def get_config():
     with open(f"{ROOT}/config.yml") as f:
         cfg = yaml.safe_load(f)
-    app_config = cfg["app"]
+    return cfg["app"]
+
+
+def get_model(path: str):
+    normal_dataset = get_normal()
+    model = SpectrogramAutoencoder(nn.MSELoss(), normal_dataset)
+    if os.path.isfile(path):
+        checkpoint = torch.load(path)
+        model.load_state_dict(checkpoint["model_state_dict"])
+
+    return model
+
+
+def main(multiply):
+    torch.manual_seed(42)
+    app_config = get_config()
     normal_dirs = get_paths(app_config["machine_type"], "normal")
     abnormal_dirs = get_paths(app_config["machine_type"], "abnormal")
 
@@ -125,8 +147,10 @@ def main(multiply):
         take_first_n_element=app_config["take_first_n_element"],
     )
     dataset = MIMIIDataset(train_files)
-    model = get_model(app_config["model_path"], dataset)
+    model = get_model(app_config["model_path"])
 
+    if app_config["onnx_export"]:
+        onnx_export(model)
     dataset_val = MIMIIDataset(val)
     dataset_ab = MIMIIDataset(abnormal)
     if app_config["train"]:

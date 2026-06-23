@@ -9,5 +9,6 @@ app:
   take_first_n_element: -1
   train: false
   model_path: "checkpoints/model_90.pt" #checkpoints/backup/auc_91.pt"
+  onnx_export: false
 
 
