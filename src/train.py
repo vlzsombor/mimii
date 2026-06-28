@@ -22,6 +22,7 @@ def get_ids(machine_type):
 
 
 def get_paths(machine_type: str, datatype: str) -> list[str]:
+    # BASE = f"{DATA_DIR}/0_dB_fan/{machine_type}"
     BASE = f"{DATA_DIR}/{machine_type}"
     IDS = get_ids(machine_type)
     return [f"{BASE}/{id_}/{datatype}" for id_ in IDS]
@@ -37,7 +38,7 @@ def get_files(dirs, split, take_first_n_element=-1, seed=42):
             return names, names
         case _:
             return train_test_split(
-                names, test_size=0.5, shuffle=False, random_state=seed
+                names, test_size=0.2, shuffle=False, random_state=seed
             )
 
 
@@ -63,7 +64,7 @@ def train(model, dataset, epochs, dataset_val, dataset_ab):
                 f"checkpoints/model_{e}.pt",
             )
             model.normal_mean = None
-            # test(model, dataset_val, dataset_ab)
+            test(model, dataset_val, dataset_ab, 1)
 
 
 def test(model, val_dataset, ab_dataset, multiply):
@@ -152,6 +153,10 @@ def main(multiply):
     dataset = MIMIIDataset(train_files)
     model = get_model(app_config["model_path"])
 
+    dataset_val = MIMIIDataset(val)
+    dataset_ab = MIMIIDataset(abnormal)
+    if app_config["train"]:
+        train(model, dataset, app_config["epochs"], dataset_val, dataset_ab)
     if app_config["onnx_export"]:
         print("!!!!!")
         mean, std = model.get_threshold()
@@ -161,10 +166,6 @@ def main(multiply):
             model,
             f"threshold_{mean:.4f}_{std:.6f}_{app_config['machine_type']}_{'normal'}_{get_ids(app_config['machine_type'])[0]}",
         )
-    dataset_val = MIMIIDataset(val)
-    dataset_ab = MIMIIDataset(abnormal)
-    if app_config["train"]:
-        train(model, dataset, app_config["epochs"], dataset_val, dataset_ab)
     return test(model, dataset_val, dataset_ab, multiply)
 
 

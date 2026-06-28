@@ -7,8 +7,8 @@ app:
   epochs: 1000
   machine_type: fan
   take_first_n_element: -1
-  train: false
-  model_path: "checkpoints/model_90.pt" #checkpoints/backup/auc_91.pt"
+  train: true
+  model_path: "" #checkpoints/backup/auc_91.pt"
   onnx_export: true
 
 

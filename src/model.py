@@ -10,7 +10,6 @@ class SpectrogramAutoencoder(nn.Module):
     def __init__(self, normal_dateset: MIMIIDataset):
         super().__init__()
         input_channel = 1
-        self.multiply = 1
         self.normal_dataset = normal_dateset
         self.loss_fn = nn.MSELoss()
         self.normal_mean: Optional[float] = None
@@ -62,9 +61,9 @@ class SpectrogramAutoencoder(nn.Module):
 
     @torch.inference_mode()
     def predict(self, x, sensitivity=1.0):
-        self.eval()
         if self.normal_std is None or self.normal_mean is None or self.top_rms is None:
             self.get_threshold()
+        self.eval()
         if self.normal_std is not None and self.normal_mean is not None:
             # rms = self.get_rms(x)
             # if rms > self.top_rms.real:
@@ -96,19 +95,8 @@ class SpectrogramAutoencoder(nn.Module):
         self.top_rms = np.percentile(rmss, 100)
         self.normal_mean = mean
         self.normal_std = std
-        self.threshold = threshold  # (self.normal_std * multiply) + self.normal_mean
+        self.threshold = threshold
         self.train(True)
         print("threshold: " + str(threshold))
         return (mean, std)
 
-
-# if __name__ == "__main__":
-#     model = WaveformAutoencoder()
-#     torch.manual_seed(42)
-#     x = torch.randn(2, 1, 1024)
-#     print("x shape")
-#     print(x.shape)
-#     res = model.forward(x)
-#     print("res shape")
-#     print(res.shape)
-#     print("success")
